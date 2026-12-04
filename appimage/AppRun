@@ -11,6 +11,9 @@
 #   DELOS_NO_UPDATE=1      don't check this port's GitHub releases for a newer build
 #   DELOS_QT_PLATFORM=...  Qt platform for the streaming worker (default xcb; wayland is not bundled)
 #
+# PlayStation Remote Play (PS5 / PS4, via the bundled chiaki-ng):
+#   ./DELOS-aarch64.AppImage --playstation
+#
 # One-time setup so the max-clocks feature works without a password (asks for it once):
 #   ./DELOS-aarch64.AppImage --setup-clocks
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -53,19 +56,31 @@ if [ "${1:-}" != "--run-worker" ] && [ -n "${APPIMAGE:-}" ] && [ "${DELOS_NO_UPD
   fi
 fi
 
-# --- Only the AppImage's own Qt for the streaming worker ------------------------------------------------------------
-# (a desktop's QT_PLUGIN_PATH or theme plugin would mix the system Qt into the bundled one and crash the worker)
-export DELOS_MOONLIGHT_WORKER="${DELOS_MOONLIGHT_WORKER:-$HERE/usr/bin/delos-stream-worker}"
-export QT_PLUGIN_PATH="$HERE/usr/plugins"
-export QML_IMPORT_PATH="$HERE/usr/qml" QML2_IMPORT_PATH="$HERE/usr/qml"
-export QT_QPA_PLATFORM="${DELOS_QT_PLATFORM:-xcb}"
-unset QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE QT_QUICK_CONTROLS_STYLE
-# the bundled libraries, for DELOS's natives (unpacked from its jar at run time) and the worker it starts;
-# only set on the commands that start them, so the host's own tools below never see it
-LIBS="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# --- What to start ------------------------------------------------------------------------------------------------
+MODE=delos
+case "${1:-}" in
+  --playstation) MODE=playstation; shift ;;
+  --run-worker) MODE=worker; shift ;;
+esac
 
-# Debugging/tests: start the bundled Moonlight worker on its own with the same environment.
-if [ "${1:-}" = "--run-worker" ]; then shift; LD_LIBRARY_PATH="$LIBS" exec "$DELOS_MOONLIGHT_WORKER" "$@"; fi
+# Bundled libraries for DELOS's natives (unpacked from its jar at run time) and the worker it starts; only set on the
+# commands that start them, so the host's own tools never see them. libOpenGL (GLVND) comes from the system when it
+# has one; the bundled copy is only a fallback.
+LIBS="$HERE/usr/lib"
+/sbin/ldconfig -p 2>/dev/null | grep -q 'libOpenGL\.so\.0 (.*AArch64' || LIBS="$LIBS:$HERE/usr/lib/glvnd-fallback"
+LIBS="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# Only the AppImage's own Qt for the streaming worker (a desktop's QT_PLUGIN_PATH or theme plugin would mix the
+# system Qt into the bundled one and crash it). Not for chiaki-ng, which carries its own Qt.
+delos_qt_env() {
+  export DELOS_MOONLIGHT_WORKER="${DELOS_MOONLIGHT_WORKER:-$HERE/usr/bin/delos-stream-worker}"
+  export QT_PLUGIN_PATH="$HERE/usr/plugins"
+  export QML_IMPORT_PATH="$HERE/usr/qml" QML2_IMPORT_PATH="$HERE/usr/qml"
+  export QT_QPA_PLATFORM="${DELOS_QT_PLATFORM:-xcb}"
+  unset QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE QT_QUICK_CONTROLS_STYLE
+}
+
+if [ "$MODE" = worker ]; then delos_qt_env; LD_LIBRARY_PATH="$LIBS" exec "$DELOS_MOONLIGHT_WORKER" "$@"; fi
 
 # Optional SteamGridDB key for artwork (DELOS reads it from this variable).
 if [ -z "${DELOS_STEAMGRIDDB_API_KEY:-}" ] && [ -s "$DATA/steamgriddb-key.txt" ]; then
@@ -116,12 +131,18 @@ if [ "${DELOS_MAX_CLOCKS:-1}" != 0 ]; then
   trap restore_clocks EXIT
 fi
 trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
-
-echo "[AppRun] $(date) DELOS Thor build $BUILD_VERSION" >> "$LOG"
-LD_LIBRARY_PATH="$LIBS" "$HERE/usr/lib/delos/__LAUNCHER__" "$@" >> "$LOG" 2>&1 &
+if [ "$MODE" = playstation ]; then
+  # PlayStation Remote Play: chiaki-ng (github.com/streetpea/chiaki-ng), its official arm64 build, as it ships.
+  echo "[AppRun] $(date) PlayStation Remote Play (chiaki-ng $(cat "$HERE/usr/lib/chiaki-ng/VERSION.delos" 2>/dev/null)), Thor build $BUILD_VERSION" >> "$LOG"
+  APPDIR="$HERE/usr/lib/chiaki-ng" "$HERE/usr/lib/chiaki-ng/AppRun" "$@" >> "$LOG" 2>&1 &
+else
+  delos_qt_env
+  echo "[AppRun] $(date) DELOS Thor build $BUILD_VERSION" >> "$LOG"
+  LD_LIBRARY_PATH="$LIBS" "$HERE/usr/lib/delos/__LAUNCHER__" "$@" >> "$LOG" 2>&1 &
+fi
 child=$!
 wait "$child"; status=$?
-# a TERM/INT interrupts wait: let DELOS finish closing before the clocks go back
+# a TERM/INT interrupts wait: let it finish closing before the clocks go back
 while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
-echo "[AppRun] DELOS exited ($status)" >> "$LOG"
+echo "[AppRun] $MODE exited ($status)" >> "$LOG"
 exit "$status"

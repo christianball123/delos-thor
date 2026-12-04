@@ -87,7 +87,7 @@ jobs:
             libgl-dev libegl-dev libgles-dev libdrm-dev libva-dev libvdpau-dev libplacebo-dev libvulkan-dev \
             libsdl2-dev libsdl2-ttf-dev libopus-dev libssl-dev libpulse-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-            libxkbcommon-dev libwayland-dev wayland-protocols libx11-dev
+            libxkbcommon-dev libwayland-dev wayland-protocols libx11-dev libopengl0
 
       - uses: actions/setup-java@v5
         with:
@@ -95,6 +95,8 @@ jobs:
           java-version: '17'
 
       - name: Build the AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: kit/scripts/build.sh src "${{ needs.check.outputs.version }}" dist
 
       - name: Test it in a clean Fedora 44 (ArmadaOS's base)
@@ -113,8 +115,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${{ needs.check.outputs.version }}"
-          cp smoke/delos.png dist/screenshot-delos.png
+          cp smoke/delos.png dist/screenshot-delos.png; cp smoke/playstation.png dist/screenshot-playstation.png
           gh release delete "$v" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$v" dist/DELOS-aarch64.AppImage dist/screenshot-delos.png --repo "$GITHUB_REPOSITORY" \
+          gh release create "$v" dist/DELOS-aarch64.AppImage dist/screenshot-delos.png dist/screenshot-playstation.png --repo "$GITHUB_REPOSITORY" \
             --title "DELOS ${{ needs.check.outputs.tag }} for the AYN Thor" \
-            --notes "DELOS Linux ${{ needs.check.outputs.tag }} (github.com/DELOS-STREAM/DELOS-linux, unmodified) built natively for arm64, for ArmadaOS on the AYN Thor: Compose shell, JNI natives and the Moonlight Qt 6.2.0 streaming worker, with max clocks and self-update. Tested in a clean Fedora 44 arm64 container before publishing (screenshot attached). The AppImage updates itself from these releases when it starts (DELOS_NO_UPDATE=1 to skip)."
+            --notes "DELOS Linux ${{ needs.check.outputs.tag }} (github.com/DELOS-STREAM/DELOS-linux, unmodified) built natively for arm64, for ArmadaOS on the AYN Thor: Compose shell, JNI natives and the Moonlight Qt 6.2.0 streaming worker, plus PlayStation Remote Play through the bundled official chiaki-ng arm64 build (--playstation), with max clocks and self-update. Tested in a clean Fedora 44 arm64 container before publishing (screenshot attached). The AppImage updates itself from these releases when it starts (DELOS_NO_UPDATE=1 to skip)."

@@ -71,6 +71,24 @@ for need in usr/plugins/platforms/libqxcb.so usr/plugins/tls/libqopensslbackend.
   [ -e "$APP/$need" ] || { echo "AppDir is missing $need" >&2; find "$APP" -maxdepth 3 | sort | head -80; exit 1; }
 done
 
+# libOpenGL (GLVND): used from the system when it has it, this copy is the fallback (AppRun decides).
+mkdir -p "$APP/usr/lib/glvnd-fallback"
+cp -L "$(ldconfig -p | awk '/libOpenGL\.so\.0 /{print $NF; exit}')" "$APP/usr/lib/glvnd-fallback/libOpenGL.so.0"
+
+# PlayStation Remote Play: chiaki-ng's own arm64 AppImage (newest release), unpacked as it ships.
+echo "== chiaki-ng"
+CTAG="${CHIAKI_TAG:-$(gh release view -R streetpea/chiaki-ng --json tagName -q .tagName)}"
+casset="$(gh release view "$CTAG" -R streetpea/chiaki-ng --json assets -q '.assets[].name' | grep -i appimage | grep -iE 'arm64|aarch64' | grep -viE 'zsync|sha' | head -1)"
+[ -n "$casset" ] || { echo "chiaki-ng $CTAG has no arm64 AppImage" >&2; exit 1; }
+rm -rf "$WORK/chiaki"; mkdir -p "$WORK/chiaki"
+gh release download "$CTAG" -R streetpea/chiaki-ng -p "$casset" -D "$WORK/chiaki"
+chmod +x "$WORK/chiaki/$casset"
+(cd "$WORK/chiaki" && "./$casset" --appimage-extract >/dev/null)
+[ -x "$WORK/chiaki/squashfs-root/AppRun" ] || { echo "chiaki-ng AppImage has no AppRun" >&2; exit 1; }
+mv "$WORK/chiaki/squashfs-root" "$APP/usr/lib/chiaki-ng"
+echo "$CTAG" > "$APP/usr/lib/chiaki-ng/VERSION.delos"
+echo "chiaki-ng $CTAG ($casset)"
+
 # DELOS's own app image (bundled Java runtime + jars) goes in after linuxdeploy so it leaves the JDK alone.
 mkdir -p "$APP/usr/lib/delos"
 cp -a "$IMG/." "$APP/usr/lib/delos/"
@@ -78,7 +96,8 @@ mkdir -p "$APP/usr/share/doc/delos"
 cp "$SRC/LICENSE" "$APP/usr/share/doc/delos/DELOS-GPL-3.0.txt"
 cp "$DESK/native/moonlight-qt/LICENSE" "$APP/usr/share/doc/delos/Moonlight-Qt-GPL-3.0.txt"
 cp "$DESK/native/moonlight-qt-delos-worker.patch" "$APP/usr/share/doc/delos/"
-echo "Built from $(git -C "$SRC" describe --tags --always 2>/dev/null) of https://github.com/DELOS-STREAM/DELOS-linux" \
+{ echo "DELOS: $(git -C "$SRC" describe --tags --always 2>/dev/null) of https://github.com/DELOS-STREAM/DELOS-linux"
+  echo "PlayStation Remote Play: chiaki-ng $CTAG, https://github.com/streetpea/chiaki-ng (AGPL-3.0), unmodified"; } \
   > "$APP/usr/share/doc/delos/SOURCE.txt"
 
 cp "$KIT/appimage/AppRun" "$APP/AppRun"; chmod 755 "$APP/AppRun"
