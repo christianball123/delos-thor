@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DELOS
+Comment=Game streaming from your PC (Sunshine / Apollo / Vibepollo)
+Exec=AppRun
+Icon=delos
+Categories=Game;Network;
+Terminal=false

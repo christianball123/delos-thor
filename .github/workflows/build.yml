@@ -1,0 +1,120 @@
+name: Build DELOS for the AYN Thor
+
+# Checks DELOS-linux (github.com/DELOS-STREAM/DELOS-linux) every 6 hours. When it has a preview tag this repo hasn't
+# built yet, it builds a native arm64 AppImage (DELOS's Compose shell, its JNI natives and the Moonlight Qt streaming
+# worker, all from source), tests it in a clean Fedora 44 arm64 container and publishes it here. The AppImage updates
+# itself from these releases each time it starts. If the build or the test fails, nothing is published.
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Build this DELOS-linux tag (e.g. preview-32) instead of the newest'
+        type: string
+        default: ''
+      force:
+        description: 'Rebuild even if this version was already built'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM: https://github.com/DELOS-STREAM/DELOS-linux.git
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$WANT"
+          [ -n "$tag" ] || tag=$(git ls-remote --tags "$UPSTREAM" | python3 scripts/newest_tag.py)
+          # The Thor build's own number: upstream's, plus this kit's revision so a fix here ships too.
+          rev=$(git log -1 --format=%h -- appimage scripts .github)
+          version="${tag}-thor.${rev}"
+          echo "Upstream $tag -> $version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" = "true" ] || ! gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Already built $version."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: kit
+
+      - name: Get DELOS-linux ${{ needs.check.outputs.tag }}
+        run: |
+          git clone --depth 1 --branch "${{ needs.check.outputs.tag }}" "$UPSTREAM" src
+          git -C src submodule update --init --recursive
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential cmake pkg-config python3 patchelf file unzip curl zstd \
+            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools libqt6svg6-dev qt6-qpa-plugins \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts \
+            qml6-module-qtquick-window qml6-module-qtqml-workerscript qml6-module-qtqml qml6-module-qtqml-models \
+            libgl-dev libegl-dev libgles-dev libdrm-dev libva-dev libvdpau-dev libplacebo-dev libvulkan-dev \
+            libsdl2-dev libsdl2-ttf-dev libopus-dev libssl-dev libpulse-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libx11-dev
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build the AppImage
+        run: kit/scripts/build.sh src "${{ needs.check.outputs.version }}" dist
+
+      - name: Test it in a clean Fedora 44 (ArmadaOS's base)
+        run: kit/scripts/smoke_test.sh dist/DELOS-aarch64.AppImage smoke
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ needs.check.outputs.version }}
+          path: smoke/
+          if-no-files-found: ignore
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          cp smoke/delos.png dist/screenshot-delos.png
+          gh release delete "$v" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$v" dist/DELOS-aarch64.AppImage dist/screenshot-delos.png --repo "$GITHUB_REPOSITORY" \
+            --title "DELOS ${{ needs.check.outputs.tag }} for the AYN Thor" \
+            --notes "DELOS Linux ${{ needs.check.outputs.tag }} (github.com/DELOS-STREAM/DELOS-linux, unmodified) built natively for arm64, for ArmadaOS on the AYN Thor: Compose shell, JNI natives and the Moonlight Qt 6.2.0 streaming worker, with max clocks and self-update. Tested in a clean Fedora 44 arm64 container before publishing (screenshot attached). The AppImage updates itself from these releases when it starts (DELOS_NO_UPDATE=1 to skip)."
