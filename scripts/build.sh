@@ -67,7 +67,13 @@ if [ ! -e "$APP/usr/plugins/tls/libqopensslbackend.so" ] && [ -e "$QTPLUG/tls/li
   mkdir -p "$APP/usr/plugins/tls"; cp -L "$QTPLUG/tls/libqopensslbackend.so" "$APP/usr/plugins/tls/"
   patchelf --set-rpath '$ORIGIN/../../lib' "$APP/usr/plugins/tls/libqopensslbackend.so"
 fi
-for need in usr/plugins/platforms/libqxcb.so usr/plugins/tls/libqopensslbackend.so usr/qml/QtQuick/Controls/Material usr/bin/qt.conf; do
+# Qt's OpenSSL backend opens libssl/libcrypto at run time (dlopen), so linuxdeploy can't see them: add the pair Qt
+# was built against, side by side (a mismatched system libssl next to the bundled libcrypto fails to load).
+for so in libssl.so.3 libcrypto.so.3; do
+  [ -e "$APP/usr/lib/$so" ] || cp -L "$(ldconfig -p | awk -v n="$so" '$1==n {print $NF; exit}')" "$APP/usr/lib/$so"
+  patchelf --set-rpath '$ORIGIN' "$APP/usr/lib/$so"
+done
+for need in usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 usr/plugins/platforms/libqxcb.so usr/plugins/tls/libqopensslbackend.so usr/qml/QtQuick/Controls/Material usr/bin/qt.conf; do
   [ -e "$APP/$need" ] || { echo "AppDir is missing $need" >&2; find "$APP" -maxdepth 3 | sort | head -80; exit 1; }
 done
 
