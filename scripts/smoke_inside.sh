@@ -48,13 +48,17 @@ shot() { xwd -root -silent | magick xwd:- "/out/$1.png" 2>/dev/null; magick "/ou
 drawn() { awk -v s="$1" 'BEGIN { exit !(s+0 > 0.02) }'; }
 
 echo "== the streaming worker starts with the bundled Qt (Moonlight's own window, as a load test)"
-HOME=/tmp/wh "$R/AppRun" --run-worker >/out/worker.log 2>&1 &
+ls "$R/usr/lib" | grep -iE 'ssl|crypto' | sed 's/^/bundled: /'; ls "$R/usr/plugins/tls" | sed 's/^/tls plugin: /'
+readelf -d "$R/usr/plugins/tls/libqopensslbackend.so" | grep -E 'NEEDED|RPATH|RUNPATH'
+HOME=/tmp/wh QT_LOGGING_RULES="qt.tlsbackend.*=true;qt.network.ssl*=true" LD_DEBUG=libs LD_DEBUG_OUTPUT=/out/worker-ld \
+  "$R/AppRun" --run-worker >/out/worker.log 2>&1 &
 wp=$!
 sleep 15
 s=$(shot worker)
 kill -0 "$wp" 2>/dev/null || bad "worker exited early (see worker.log)"
 kill "$wp" 2>/dev/null; sleep 1; kill -9 "$wp" 2>/dev/null
 cat /out/worker.log | tail -40
+cat /out/worker-ld.* 2>/dev/null | grep -iE 'ssl|crypto' | grep -E 'trying|calling init|find library' | head -40
 grep -E "is not installed|Could not (find|load) the Qt platform plugin|error while loading shared libraries|failed to load component|QQmlApplicationEngine failed|Failed to create OpenGL|module .* plugin .* not found|Segmentation" /out/worker.log && bad "worker reported errors"
 drawn "$s" && echo "worker window drawn (stddev $s)" || bad "worker window looks empty (stddev $s)"
 

@@ -66,9 +66,9 @@ esac
 # Bundled libraries for DELOS's natives (unpacked from its jar at run time) and the worker it starts; only set on the
 # commands that start them, so the host's own tools never see them. libOpenGL (GLVND) comes from the system when it
 # has one; the bundled copy is only a fallback.
-LIBS="$HERE/usr/lib"
-/sbin/ldconfig -p 2>/dev/null | grep -q 'libOpenGL\.so\.0 (.*AArch64' || LIBS="$LIBS:$HERE/usr/lib/glvnd-fallback"
-LIBS="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+GLFB=""
+/sbin/ldconfig -p 2>/dev/null | grep -q 'libOpenGL\.so\.0 (.*AArch64' || GLFB="$HERE/usr/lib/glvnd-fallback"
+LIBS="$HERE/usr/lib${GLFB:+:$GLFB}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Only the AppImage's own Qt for the streaming worker (a desktop's QT_PLUGIN_PATH or theme plugin would mix the
 # system Qt into the bundled one and crash it). Not for chiaki-ng, which carries its own Qt.
@@ -134,7 +134,9 @@ trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
 if [ "$MODE" = playstation ]; then
   # PlayStation Remote Play: chiaki-ng (github.com/streetpea/chiaki-ng), its official arm64 build, as it ships.
   echo "[AppRun] $(date) PlayStation Remote Play (chiaki-ng $(cat "$HERE/usr/lib/chiaki-ng/VERSION.delos" 2>/dev/null)), Thor build $BUILD_VERSION" >> "$LOG"
-  APPDIR="$HERE/usr/lib/chiaki-ng" "$HERE/usr/lib/chiaki-ng/AppRun" "$@" >> "$LOG" 2>&1 &
+  # (it needs the system's libOpenGL too; the fallback copy only if the system has none)
+  APPDIR="$HERE/usr/lib/chiaki-ng" LD_LIBRARY_PATH="${GLFB}${LD_LIBRARY_PATH:+${GLFB:+:}$LD_LIBRARY_PATH}" \
+    "$HERE/usr/lib/chiaki-ng/AppRun" "$@" >> "$LOG" 2>&1 &
 else
   delos_qt_env
   echo "[AppRun] $(date) DELOS Thor build $BUILD_VERSION" >> "$LOG"
